@@ -1,0 +1,280 @@
+@inject GheFlowService Flows
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<div class="card">
+    <div class="card-head">
+        <h2 class="card-title">1 · Choose what to scan</h2>
+        @if (!State.DemoMode)
+        {
+            <button class="btn btn-ghost btn-sm" title="Re-read organizations (after gh auth login)" @onclick="() => LoadAsync(force: true)" disabled="@(_loading || _scanning)">
+                <Icon Name="refresh" Size="14" /> Reload
+            </button>
+        }
+    </div>
+
+    @if (_loading)
+    {
+        <div class="loading"><span class="spinner"></span> Loading organizations from GitHub…</div>
+    }
+    else if (LoadError is not null)
+    {
+        <div class="notice notice-error">
+            <Icon Name="warn" Size="18" />
+            <div>
+                <b>GitHub is not reachable.</b>
+                <div class="small">@LoadError</div>
+                <div class="small mt">Sign in with <code>gh auth login</code> in a terminal (or set <code>GH_TOKEN</code>), then press Reload. Or explore with sample data.</div>
+            </div>
+        </div>
+        <div class="actions">
+            <button class="btn btn-primary" @onclick="() => LoadAsync(force: true)"><Icon Name="refresh" Size="16" /> Reload</button>
+            <button class="btn btn-ghost" @onclick="UseDemo"><Icon Name="spark" Size="16" /> Use sample data</button>
+        </div>
+    }
+    else
+    {
+        @if (Groups.Count > 1)
+        {
+            <label class="field">
+                <span class="field-label">Enterprise</span>
+                <select class="select" value="@Group" @onchange="OnGroupChanged" disabled="@_scanning">
+                    @foreach (var g in Groups)
+                    {
+                        <option value="@g">@Flows.EnterpriseName(g) (@OrgsIn(g) organization@(OrgsIn(g) == 1 ? "" : "s"))</option>
+                    }
+                </select>
+            </label>
+        }
+        else if (Groups.Count == 1 && Groups[0].Length > 0)
+        {
+            <p class="muted small">Enterprise: <b>@Flows.EnterpriseName(Groups[0])</b> <span class="mono">@Groups[0]</span></p>
+        }
+        else if (!string.IsNullOrEmpty(State.Viewer))
+        {
+            <p class="muted small">Signed in as <b>@State.Viewer</b>. No enterprise is visible to this token, so enterprise-level policies are not included.</p>
+        }
+
+        <div class="sub-list-head">
+            <span class="field-label">Organizations</span>
+            <span class="sub-list-tools">
+                <button class="link" @onclick="SelectAll" disabled="@_scanning">Select all</button>
+                <button class="link" @onclick="ClearSelection" disabled="@_scanning">Clear</button>
+            </span>
+        </div>
+
+        <ul class="sub-list">
+            @foreach (var o in GroupOrgs)
+            {
+                var isChecked = State.SelectedOrgLogins.Contains(o.Login);
+                <li class="sub-row @(isChecked ? "checked" : "")">
+                    <label>
+                        <input type="checkbox" checked="@isChecked" @onchange="() => Toggle(o.Login)" disabled="@_scanning" />
+                        <span class="sub-name">@o.DisplayName</span>
+                        <span class="mono sub-id">@o.Login</span>
+                        <span class="sub-count @(o.IsOwner ? "has" : "")">@CountLabel(o)</span>
+                    </label>
+                </li>
+            }
+        </ul>
+
+        @if (GroupOrgs.Any(o => !o.IsOwner && !string.IsNullOrEmpty(o.Role)))
+        {
+            <div class="notice notice-info">
+                <Icon Name="info" Size="16" />
+                <span class="small">You are a member, not an owner, of some organizations. GitHub only shows owners the sign-in, Actions and security settings, so those checks earn half points instead of a verdict.</span>
+            </div>
+        }
+
+        @if (_scanning)
+        {
+            <div class="scan-progress">
+                <span class="spinner"></span>
+                <div>
+                    <b>Scanning…</b>
+                    <div class="small muted">@_progress</div>
+                </div>
+            </div>
+        }
+        else
+        {
+            @if (State.ScanError is not null)
+            {
+                <div class="notice notice-error"><Icon Name="warn" Size="18" /><div><b>Scan failed.</b><div class="small">@State.ScanError</div></div></div>
+            }
+            <div class="actions">
+                <button class="btn btn-primary btn-lg" @onclick="ScanAsync" disabled="@(State.SelectedOrgLogins.Count == 0)">
+                    <Icon Name="shield" Size="18" />
+                    Scan @State.SelectedOrgLogins.Count organization@(State.SelectedOrgLogins.Count == 1 ? "" : "s")
+                </button>
+                @if (State.HasScan)
+                {
+                    <a class="btn btn-ghost" href="/organizations/grades">Back to grades <Icon Name="arrow" Size="16" /></a>
+                }
+                @if (!State.DemoMode)
+                {
+                    <button class="link small ml-auto" @onclick="UseDemo">Try with sample data instead</button>
+                }
+            </div>
+            <p class="small muted mt">
+                The scan reads organization settings (sign-in, member privileges, the Actions policy), each repository's default-branch rules
+                and security features, and counts of open alerts. It sends GET requests and GraphQL queries only. Nothing is changed.
+            </p>
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public EventCallback OnScanCompleted { get; set; }
+
+    private SessionState State => Flows.State;
+    private bool _loading;
+    private bool _scanning;
+    private string _progress = "";
+
+    private string? LoadError => State.DemoMode ? null : State.LoadError;
+
+    /// <summary>Enterprise slugs that have organizations, with "" for organizations outside any visible enterprise.</summary>
+    private List<string> Groups => Flows.Organizations
+        .Select(o => o.EnterpriseSlug).Distinct(StringComparer.OrdinalIgnoreCase)
+        .OrderBy(g => g.Length == 0).ThenBy(g => Flows.EnterpriseName(g), StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    private string Group => State.SelectedEnterprise ?? Groups.FirstOrDefault() ?? "";
+
+    private int OrgsIn(string group) => Flows.Organizations.Count(o => o.EnterpriseSlug.Equals(group, StringComparison.OrdinalIgnoreCase));
+
+    private IEnumerable<OrgSummary> GroupOrgs => Flows.Organizations
+        .Where(o => o.EnterpriseSlug.Equals(Group, StringComparison.OrdinalIgnoreCase));
+
+    private static string CountLabel(OrgSummary o)
+    {
+        var parts = new List<string>();
+        if (o.RepoCount is { } n) parts.Add($"{n} repositor{(n == 1 ? "y" : "ies")}");
+        if (!string.IsNullOrEmpty(o.Role)) parts.Add(o.IsOwner ? "owner" : "member (limited view)");
+        return string.Join(" · ", parts);
+    }
+
+    protected override async Task OnInitializedAsync() => await LoadAsync(force: false);
+
+    private async Task LoadAsync(bool force)
+    {
+        _loading = true;
+        StateHasChanged();
+        try
+        {
+            // Sample-data mode survives a full page reload (the circuit and its state do not).
+            if (!State.DemoMode && !force)
+            {
+                try
+                {
+                    if (await JS.InvokeAsync<string?>("rmg.getItem", DemoKey) == "1") Flows.EnterDemoMode();
+                }
+                catch { }
+            }
+            await Flows.LoadOrganizationsAsync(force);
+            if (State.SelectedEnterprise is null || !Groups.Contains(State.SelectedEnterprise, StringComparer.OrdinalIgnoreCase))
+                State.SelectedEnterprise = Groups.FirstOrDefault();
+            await RestoreSelectionAsync();
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task RestoreSelectionAsync()
+    {
+        if (State.SelectedOrgLogins.Count > 0) return;
+        try
+        {
+            var json = await JS.InvokeAsync<string?>("rmg.getItem", StorageKey);
+            if (string.IsNullOrEmpty(json)) return;
+            var logins = System.Text.Json.JsonSerializer.Deserialize<List<string>>(json) ?? [];
+            var first = Flows.Organizations.FirstOrDefault(o => logins.Contains(o.Login, StringComparer.OrdinalIgnoreCase));
+            if (first is null) return;
+            State.SelectedEnterprise = first.EnterpriseSlug;
+            foreach (var o in GroupOrgs.Where(o => logins.Contains(o.Login, StringComparer.OrdinalIgnoreCase)))
+                State.SelectedOrgLogins.Add(o.Login);
+        }
+        catch { /* storage unavailable */ }
+    }
+
+    private const string DemoKey = "rmg.demo";
+    private string StorageKey => $"rmg.{(State.DemoMode ? "demo" : "live")}.orgs";
+
+    private async Task PersistSelectionAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("rmg.setItem", StorageKey,
+                State.SelectedOrgLogins.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(State.SelectedOrgLogins.ToList()));
+        }
+        catch { }
+    }
+
+    private async Task OnGroupChanged(ChangeEventArgs e)
+    {
+        State.SelectedEnterprise = e.Value?.ToString() ?? "";
+        State.SelectedOrgLogins.Clear();
+        await PersistSelectionAsync();
+    }
+
+    private async Task Toggle(string login)
+    {
+        if (!State.SelectedOrgLogins.Remove(login)) State.SelectedOrgLogins.Add(login);
+        await PersistSelectionAsync();
+    }
+
+    private async Task SelectAll()
+    {
+        State.SelectedOrgLogins.Clear();
+        foreach (var o in GroupOrgs) State.SelectedOrgLogins.Add(o.Login);
+        await PersistSelectionAsync();
+    }
+
+    private async Task ClearSelection()
+    {
+        State.SelectedOrgLogins.Clear();
+        await PersistSelectionAsync();
+    }
+
+    private async Task UseDemo()
+    {
+        Flows.EnterDemoMode();
+        try { await JS.InvokeVoidAsync("rmg.setItem", DemoKey, "1"); } catch { }
+        await LoadAsync(force: false);
+    }
+
+    private async Task ScanAsync()
+    {
+        if (State.SelectedOrgLogins.Count == 0) return;
+        _scanning = true;
+        _progress = "Starting…";
+        State.ScanError = null;
+        StateHasChanged();
+
+        var progress = new Progress<string>(msg =>
+        {
+            _progress = msg;
+            _ = InvokeAsync(StateHasChanged);
+        });
+
+        try
+        {
+            await Flows.ScanAsync(progress);
+            // Tell the wizard host first: when the browser is already on the grades URL (e.g. after a
+            // reload) NavigateTo is a no-op and the host would not re-render on its own.
+            await OnScanCompleted.InvokeAsync();
+            Nav.NavigateTo("/organizations/grades");
+        }
+        catch (Exception ex)
+        {
+            State.ScanError = ex.Message;
+        }
+        finally
+        {
+            _scanning = false;
+        }
+    }
+}

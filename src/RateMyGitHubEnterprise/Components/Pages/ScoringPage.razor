@@ -1,0 +1,173 @@
+@page "/scoring"
+
+<PageTitle>Scoring model · RateMyGitHubEnterprise</PageTitle>
+
+<div class="flow-header">
+    <div>
+        <h1><Icon Name="scale" Size="26" /> Scoring model</h1>
+        <p class="muted">What earns points, what caps a grade, and why the weights are what they are.</p>
+    </div>
+</div>
+
+<section class="card">
+    <h2 class="card-title">The idea</h2>
+    <div class="prose">
+        <p>
+            Each organization starts at zero and earns up to 100 points across seven categories. The categories are weighted in the
+            order an attacker meets them: getting an account, getting code onto the default branch, finding a leaked secret,
+            exploiting a vulnerable dependency, abusing the pipeline, and using privileges members were never meant to have.
+            The last category checks that the alerts those controls raise are being acted on.
+        </p>
+        <p>
+            The score maps to a letter, and a small number of hard caps then limit the letter. A cap exists because some gaps
+            cannot be made up for elsewhere: perfect code scanning does not help when a password alone opens the organization.
+            The enterprise takes the grade of its weakest organization, because that is where an attacker will go.
+        </p>
+    </div>
+    <div class="legend-grid">
+        @foreach (var (g, label, desc) in GheRatingService.Legend)
+        {
+            <div class="legend-row" style="background:@(GheRatingService.ColorForGrade(g))1A;">
+                <GradeBadge Grade="@g" Small="true" />
+                <div><b style="color:@GheRatingService.ColorForGrade(g);">@label</b> <span class="muted">· @GheRatingService.BandForGrade(g)</span><div class="small">@desc</div></div>
+            </div>
+        }
+    </div>
+</section>
+
+@foreach (var c in Categories)
+{
+    <section class="card score-cat">
+        <div class="weight-pts">@c.Points<small>POINTS</small></div>
+        <div>
+            <h2 class="card-title">@c.Name</h2>
+            <p class="why">@c.Why</p>
+            <table class="table inner">
+                <thead><tr><th>Check</th><th class="num">Points</th><th>How it is scored</th></tr></thead>
+                <tbody>
+                    @foreach (var (check, pts, how) in c.Checks)
+                    {
+                        <tr><td><b>@check</b></td><td class="num">@pts</td><td>@how</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+}
+
+<section class="card">
+    <h2 class="card-title"><Icon Name="lock" Size="18" /> Caps</h2>
+    <p class="muted">The grade can never be better than the cap, whatever the score. When several apply, the lowest wins.</p>
+    <div class="table-wrap">
+        <table class="table">
+            <thead><tr><th>When</th><th>At most</th><th>Why</th></tr></thead>
+            <tbody>
+                @foreach (var (when, grade, why) in Caps)
+                {
+                    <tr><td>@when</td><td><GradeBadge Grade="@grade" Small="true" /></td><td>@why</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<section class="card">
+    <h2 class="card-title">How the details are handled</h2>
+    <ul class="prose">
+        <li><b>Per-repository checks are pro-rated.</b> Eight of ten repositories protected earns eight tenths of the points. Anything short of all of them never earns full points, and one or more never earns zero.</li>
+        <li><b>Archived repositories are ignored.</b> They are read-only, so nothing can be pushed to them. They are still listed on the Repositories step.</li>
+        <li><b>A protected default branch</b> means a ruleset or a classic branch protection rule that blocks force-pushes or deletion, or requires pull requests. Organization and enterprise rulesets count, because the scan asks GitHub which rules apply to the branch.</li>
+        <li><b>Code scanning counts when results exist.</b> A repository with at least one uploaded analysis passes, whether that came from CodeQL default setup, a workflow or another tool.</li>
+        <li><b>Unknown is not the same as off.</b> GitHub shows several settings only to organization owners. A setting the token cannot read earns half its points and never triggers a cap, and the scan says what it could not read.</li>
+        <li><b>Enterprise Managed Users</b> get the two-factor points automatically: sign-in and multi-factor are enforced by the identity provider, not by GitHub.</li>
+        <li><b>An organization with no active repositories</b> earns the per-repository points in full. There is nothing there to protect.</li>
+    </ul>
+</section>
+
+<section class="card">
+    <h2 class="card-title">What is not scored</h2>
+    <ul class="prose">
+        <li><b>Audit log streaming</b>, because the API only shows it to enterprise owners and an unanswerable check should not move a grade. Stream the audit log to your SIEM anyway.</li>
+        <li><b>The IP allow list</b>. It is shown under enterprise policies but earns no points: it suits some companies and breaks others.</li>
+        <li><b>Copilot, Codespaces, Packages and Pages policies</b>. They matter, but they are product decisions more than security baselines.</li>
+        <li><b>Signed commits, CODEOWNERS and merge queue</b>. Good practice, not yet common enough to hold against an organization.</li>
+        <li><b>Personal access token policy and installed GitHub Apps</b>. Worth reviewing by hand; the API for them needs a GitHub App rather than a user token.</li>
+    </ul>
+</section>
+
+<div class="actions end">
+    <a class="btn btn-primary" href="/organizations"><Icon Name="org" Size="16" /> Rate my organizations <Icon Name="arrow" Size="16" /></a>
+</div>
+
+@code {
+    private sealed record Category(int Points, string Name, string Why, (string Check, string Points, string How)[] Checks);
+
+    private static readonly Category[] Categories =
+    [
+        new(GheRatingService.IdentityPts, GheRatingService.IdentityCategory,
+            "Every other control assumes the person signing in is who they say they are, and that they stop having access when they leave. This is the largest category for that reason.",
+            [
+                ("Single sign-on", "10", "SAML on the organization or the enterprise, or Enterprise Managed Users. Access then follows the identity provider: disable the account there and GitHub access ends."),
+                ("Two-factor authentication required", "9", "Required for every member, by the organization or by enterprise policy."),
+                ("Number of owners", "6", "2 to 5 owners earns 6. One owner earns 2 (a lost account locks the organization). 6 to 10 earns 3, more than 10 earns nothing: every owner can delete everything."),
+            ]),
+        new(GheRatingService.BranchPts, GheRatingService.BranchCategory,
+            "The default branch is what gets built and deployed. Unprotected, anyone with write access can rewrite its history or merge unreviewed code.",
+            [
+                ("Default branch protected", "8", "Share of active repositories where force-pushes or deletion are blocked, or pull requests are required."),
+                ("Approving review required", "8", "Share where a pull request needs at least one approval before it merges."),
+                ("Status checks required", "4", "Share where CI must pass before merging."),
+            ]),
+        new(GheRatingService.SecretPts, GheRatingService.SecretCategory,
+            "Leaked credentials are the most common way into a company through its source code, and the cheapest to prevent.",
+            [
+                ("Secret scanning", "7", "Share of active repositories with secret scanning on."),
+                ("Push protection", "5", "Share where a push containing a recognised secret is blocked before it lands."),
+                ("On for new repositories", "3", "Secret scanning by default earns 2, push protection by default earns 1, so coverage does not decay as repositories are created."),
+            ]),
+        new(GheRatingService.SupplyPts, GheRatingService.SupplyCategory,
+            "Most of what ships is somebody else's code. Dependabot covers the dependencies, code scanning covers what your own developers wrote.",
+            [
+                ("Dependabot alerts", "5", "Share of active repositories with alerts on. Free for every repository."),
+                ("Dependabot security updates", "3", "Share where fixes arrive as pull requests rather than only as alerts."),
+                ("Code scanning", "5", "Share of active repositories with code scanning results."),
+                ("On for new repositories", "2", "The dependency graph and Dependabot alerts by default, 1 point each."),
+            ]),
+        new(GheRatingService.ActionsPts, GheRatingService.ActionsCategory,
+            "A workflow runs other people's code with your secrets. The organization policy decides how much damage a compromised action can do.",
+            [
+                ("Allowed actions restricted", "4", "Only enterprise actions, or a selected list. 'Allow all actions' earns nothing."),
+                ("Read-only GITHUB_TOKEN", "4", "The default workflow token can read but not write; workflows ask for more explicitly."),
+                ("Workflows cannot approve pull requests", "2", "Otherwise a workflow can satisfy the required review on its own change."),
+            ]),
+        new(GheRatingService.GovernancePts, GheRatingService.GovernanceCategory,
+            "What an ordinary member can do without asking anyone. GitHub's defaults are generous; an enterprise usually wants them tighter.",
+            [
+                ("Base permission", "3", "'No permission' or 'Read' earns 3. 'Write' and 'Admin' earn nothing and cap the grade."),
+                ("Public repository creation", "2", "Members cannot create public repositories."),
+                ("Private repository forking", "2", "Private and internal repositories cannot be forked to personal accounts."),
+                ("Visibility changes", "1", "Only owners can make a private repository public."),
+                ("Deletion and transfer", "1", "Only owners can delete or transfer repositories."),
+                ("Outside collaborators", "1", "Only owners can invite people from outside the organization."),
+            ]),
+        new(GheRatingService.BacklogPts, GheRatingService.BacklogCategory,
+            "Scanners that nobody listens to are not protection. This is deliberately small: it rewards acting on alerts without punishing an organization for having just switched the scanners on.",
+            [
+                ("Open secret scanning alerts", "2", "None earns 2, up to five earns 1, more earns nothing."),
+                ("Open critical Dependabot alerts", "2", "None earns 2, up to ten earns 1, more earns nothing."),
+                ("Open critical code scanning alerts", "1", "None earns 1."),
+            ]),
+    ];
+
+    private static readonly (string When, string Grade, string Why)[] Caps =
+    [
+        ("Neither single sign-on nor two-factor is required", "D", "A reused or phished password is all it takes to get in."),
+        ("Single sign-on is not configured", "B", "Access is not tied to the identity provider, so leavers keep it until someone removes them by hand."),
+        ("No default branch is protected", "D", "Anyone with write access can force-push over history or delete the branch."),
+        ("Fewer than half of the default branches are protected", "C", "Protection is the exception rather than the rule."),
+        ("Secret scanning is on for no repository", "C", "Leaked credentials would go completely unnoticed."),
+        ("Base permission is 'admin'", "D", "Every member can change settings on, and delete, every repository."),
+        ("Base permission is 'write'", "B", "Every member can push to every repository, whatever team they are in."),
+        ("Any action is allowed and the workflow token is read-write", "B", "One compromised third-party action could change every repository it runs in."),
+    ];
+}

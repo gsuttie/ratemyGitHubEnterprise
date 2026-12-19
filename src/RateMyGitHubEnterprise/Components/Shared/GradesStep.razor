@@ -1,0 +1,336 @@
+@inject GheFlowService Flows
+
+@if (Scan is null)
+{
+    <div class="card empty"><p>No scan yet. <a href="/organizations">Choose a scope</a> first.</p></div>
+    return;
+}
+
+<div class="results-bar">
+    <span class="muted small">
+        Scanned @Scan.Orgs.Count organization@(Scan.Orgs.Count == 1 ? "" : "s") · @Scan.CompletedAt.ToString("yyyy-MM-dd HH:mm")
+        @if (Flows.State.DemoMode) { <span class="pill pill-demo sm">sample</span> }
+    </span>
+    <span class="results-actions">
+        <a class="btn btn-ghost btn-sm" href="/organizations"><Icon Name="refresh" Size="14" /> Rescan</a>
+        <button class="btn btn-ghost btn-sm" @onclick="() => _report.Open(false)"><Icon Name="doc" Size="14" /> Summary report</button>
+        <button class="btn btn-ghost btn-sm" @onclick="() => _report.Open(true)"><Icon Name="doc" Size="14" /> Detailed report</button>
+        <a class="btn btn-primary btn-sm" href="/organizations/repositories"><Icon Name="repo" Size="14" /> Repositories</a>
+    </span>
+</div>
+
+@foreach (var w in Scan.Warnings.Distinct())
+{
+    <div class="notice notice-warn"><Icon Name="warn" Size="16" /><span class="small">@w</span></div>
+}
+
+@if (Scan.Ratings.Count == 0)
+{
+    <div class="card empty">
+        <h2>No organizations rated</h2>
+        <p class="muted">The scan returned nothing to rate. Choose at least one organization and scan again.</p>
+    </div>
+}
+else
+{
+    var worst = GheRatingService.Worst(Scan.Ratings)!;
+    var avg = (int)Math.Round(Scan.Ratings.Average(r => r.Score));
+    <section class="card overall">
+        <div class="overall-grade">
+            <GradeBadge Grade="@worst.Grade" Large="true" />
+            <div>
+                <div class="overall-label" style="color:@GheRatingService.ColorForGrade(worst.Grade);">@worst.GradeLabel.ToUpperInvariant()</div>
+                <div class="muted small">
+                    @if (Scan.Ratings.Count == 1)
+                    {
+                        <span>'@worst.Login' scores @worst.Score/100.</span>
+                    }
+                    else
+                    {
+                        <span>The weakest organization sets the grade ('@worst.Login', @worst.Score/100). Average @avg/100 across @Scan.Ratings.Count organizations.</span>
+                    }
+                </div>
+                <button class="link small" @onclick="() => _showLegend = !_showLegend">@(_showLegend ? "Hide" : "Show") the A–F legend</button>
+            </div>
+        </div>
+        <div class="stat-tiles">
+            <div class="stat"><span class="stat-num">@Scan.Orgs.Count</span><span class="stat-lbl">Organizations</span></div>
+            <div class="stat"><span class="stat-num">@Scan.ActiveRepoCount</span><span class="stat-lbl">Active repositories</span></div>
+            <div class="stat"><span class="stat-num @(Unprotected > 0 ? "warn" : "ok")">@Unprotected</span><span class="stat-lbl">Unprotected default branches</span></div>
+            <div class="stat"><span class="stat-num @(HighFindings > 0 ? "bad" : "ok")">@HighFindings</span><span class="stat-lbl">High findings</span></div>
+        </div>
+        @if (_showLegend)
+        {
+            <div class="legend-grid mt">
+                @foreach (var (g, label, desc) in GheRatingService.Legend)
+                {
+                    <div class="legend-row" style="background:@(GheRatingService.ColorForGrade(g))1A;">
+                        <GradeBadge Grade="@g" Small="true" />
+                        <div><b style="color:@GheRatingService.ColorForGrade(g);">@label</b> <span class="muted">· @GheRatingService.BandForGrade(g)</span><div class="small">@desc</div></div>
+                    </div>
+                }
+            </div>
+        }
+    </section>
+
+    <section class="rating-list">
+        @foreach (var r in Scan.Ratings.OrderByDescending(r => r.Grade, StringComparer.Ordinal).ThenBy(r => r.Score).ThenBy(r => r.Login, StringComparer.OrdinalIgnoreCase))
+        {
+            var open = _expanded.Contains(r.Login);
+            var org = Org(r.Login);
+            <article class="card rating @(open ? "open" : "")">
+                <button class="rating-row" @onclick="() => Toggle(r.Login)" aria-expanded="@open">
+                    <GradeBadge Grade="@r.Grade" />
+                    <span class="rating-name">
+                        <b>@r.Name</b>
+                        <span class="chips">
+                            <span class="chip mono">@r.Login</span>
+                            @if (org is not null)
+                            {
+                                <span class="chip muted">@org.ActiveRepos.Count() active repositor@(org.ActiveRepos.Count() == 1 ? "y" : "ies")</span>
+                                @if (org.MemberCount is { } members) { <span class="chip muted">@members member@(members == 1 ? "" : "s")</span> }
+                            }
+                        </span>
+                    </span>
+                    <span class="rating-bar"><span style="width:@r.Score%;background:@GheRatingService.ColorForGrade(r.Grade);"></span></span>
+                    <span class="rating-score">@r.Score<span class="muted">/100</span></span>
+                    <Icon Name="@(open ? "down" : "chevron")" Size="18" Class="muted" />
+                </button>
+
+                @if (r.CapReason is not null)
+                {
+                    <div class="cap"><Icon Name="lock" Size="14" /> Grade capped: @r.CapReason</div>
+                }
+                @if (!open && r.Improvements.Count > 0)
+                {
+                    <div class="next-fix"><Icon Name="bolt" Size="14" /> Biggest win: @r.Improvements[0].Action <span class="pts">+@r.Improvements[0].PointsGained</span></div>
+                }
+
+                @if (open)
+                {
+                    <div class="rating-detail">
+                        <div class="detail-grid">
+                            <div>
+                                <h4>Score breakdown</h4>
+                                <table class="cats">
+                                    @foreach (var c in r.Categories)
+                                    {
+                                        <tr>
+                                            <td class="cat-name">@c.Name</td>
+                                            <td class="cat-bar"><span><span style="width:@(c.Possible == 0 ? 0 : c.Earned * 100 / c.Possible)%;" class="@(c.Earned == c.Possible ? "full" : c.Earned == 0 ? "none" : "")"></span></span></td>
+                                            <td class="cat-score @(c.Earned == c.Possible ? "ok" : c.Earned == 0 ? "bad" : "")">@c.Earned<span class="muted">/@c.Possible</span></td>
+                                            <td class="cat-notes muted">@string.Join(" ", c.Details)</td>
+                                        </tr>
+                                    }
+                                </table>
+                            </div>
+                            <div>
+                                <h4>How to improve</h4>
+                                @if (r.Improvements.Count == 0)
+                                {
+                                    <p class="ok small"><Icon Name="check" Size="14" /> Nothing to improve — full marks.</p>
+                                }
+                                else
+                                {
+                                    <ol class="improvements">
+                                        @foreach (var imp in r.Improvements)
+                                        {
+                                            <li>
+                                                <span class="pts">+@imp.PointsGained</span>
+                                                <span>@imp.Action
+                                                    @if (GheRatingService.WorstGrade(imp.ResultingGrade, r.Grade) != imp.ResultingGrade)
+                                                    {
+                                                        <b style="color:@GheRatingService.ColorForGrade(imp.ResultingGrade);"> → grade @imp.ResultingGrade</b>
+                                                    }
+                                                </span>
+                                            </li>
+                                        }
+                                    </ol>
+                                }
+                            </div>
+                        </div>
+
+                        @if (org is not null)
+                        {
+                            <div class="detail-grid">
+                                <div>
+                                    <h4>Organization settings</h4>
+                                    <ul class="surfaces">
+                                        @Setting(org.SsoEnforced, "Single sign-on", org.SsoEnforced == true ? org.SsoSource : org.SsoEnforced == false ? "not configured" : "unknown")
+                                        @Setting(org.IsManagedUsers ? true : org.TwoFactorRequired, "Two-factor authentication",
+                                            org.IsManagedUsers ? "handled by the identity provider" : org.TwoFactorRequired switch { true => "required", false => "not required", null => "unknown" })
+                                        @Setting(org.OwnerCount is null ? null : org.OwnerCount is >= 2 and <= 5, "Owners", org.OwnerCount?.ToString() ?? "unknown")
+                                        @Setting(org.DefaultRepositoryPermission is null ? null : org.DefaultRepositoryPermission is "none" or "read", "Base permission", org.DefaultRepositoryPermission ?? "unknown")
+                                        @Setting(ActionsOk(org), "Actions policy", GheReportService.ActionsPolicy(org))
+                                        @Setting(org.ActionsCanApprovePullRequests is null ? null : !org.ActionsCanApprovePullRequests, "Workflows approving pull requests",
+                                            org.ActionsCanApprovePullRequests switch { true => "allowed", false => "blocked", null => "unknown" })
+                                    </ul>
+                                    @if (org.OutsideCollaboratorCount is { } outside)
+                                    {
+                                        <p class="small muted mt">@outside outside collaborator@(outside == 1 ? "" : "s").</p>
+                                    }
+                                </div>
+                                <div>
+                                    <h4>Repository coverage</h4>
+                                    @if (!org.ActiveRepos.Any())
+                                    {
+                                        <p class="muted small">No active repositories.</p>
+                                    }
+                                    else
+                                    {
+                                        <ul class="surfaces">
+                                            @Coverage(org, "Default branch protected", x => x.DefaultBranchProtected)
+                                            @Coverage(org, "Approving review required", x => x.RequiresReview)
+                                            @Coverage(org, "Status checks required", x => x.RequiresStatusChecks)
+                                            @Coverage(org, "Secret scanning", x => x.SecretScanning)
+                                            @Coverage(org, "Push protection", x => x.PushProtection)
+                                            @Coverage(org, "Dependabot alerts", x => x.DependabotAlerts)
+                                            @Coverage(org, "Code scanning", x => x.CodeScanning)
+                                        </ul>
+                                        <p class="small mt"><a href="/organizations/repositories?org=@r.Login">See which repositories <Icon Name="arrow" Size="12" /></a></p>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </article>
+        }
+    </section>
+}
+
+@if (Scan.Enterprise is { } ent)
+{
+    <section class="card">
+        <div class="card-head">
+            <h2 class="card-title">Enterprise policies <span class="chip mono">@ent.Slug</span></h2>
+            <span class="muted small">A policy set here applies to every organization and cannot be switched off by one.</span>
+        </div>
+        @if (!ent.PoliciesReadable)
+        {
+            <p class="muted">Not visible to this token. Scan as an enterprise owner with the <code>read:enterprise</code> scope to include them.</p>
+        }
+        else
+        {
+            <dl class="kv">
+                <dt>Single sign-on</dt>
+                <dd>@(ent.OidcConfigured == true ? Badge("OIDC · managed users", "ok") : ent.SamlConfigured == true ? Badge("SAML", "ok") : Badge("Not set at enterprise level", "warn"))</dd>
+                <dt>Two-factor</dt>
+                <dd>@(ent.TwoFactorRequired ? Badge("Required for all organizations", "ok") : ent.SsoConfigured ? Badge("Left to the identity provider", "") : Badge("No enterprise policy", "warn"))</dd>
+                <dt>IP allow list</dt>
+                <dd>@(string.Equals(ent.IpAllowListSetting, "ENABLED", StringComparison.OrdinalIgnoreCase) ? Badge("Enabled", "ok") : Badge("Disabled", ""))</dd>
+                <dt>Base permission</dt>
+                <dd>@Badge(string.IsNullOrEmpty(ent.DefaultRepositoryPermissionSetting) ? "Unknown" : ent.DefaultRepositoryPermissionSetting.Replace('_', ' ').ToLowerInvariant(), "")</dd>
+                <dt>Enterprise owners</dt>
+                <dd>@(ent.AdminCount?.ToString() ?? "unknown")</dd>
+            </dl>
+        }
+    </section>
+}
+
+<section class="card">
+    <div class="card-head">
+        <h2 class="card-title">Findings <span class="count">@Scan.Findings.Count</span></h2>
+        <span class="muted small">Report only — nothing is changed. Each finding comes with its fix.</span>
+    </div>
+    @if (Scan.Findings.Count == 0)
+    {
+        <p class="ok"><Icon Name="check" Size="16" /> No issues found — sign-in, branches, scanning, Actions and member privileges all pass.</p>
+    }
+    else
+    {
+        @foreach (var group in Scan.Findings.GroupBy(f => f.Severity).OrderBy(g => GheFindingsBuilder.SeverityOrder(g.Key)))
+        {
+            <h4 class="sev-head"><span class="sev @group.Key.ToLowerInvariant()">@group.Key</span> <span class="muted">@SeverityHeading(group.Key) · @group.Count()</span></h4>
+            <ul class="findings">
+                @foreach (var f in group)
+                {
+                    var key = f.Scope + "|" + f.Category + "|" + f.Message;
+                    var openFix = _openFixes.Contains(key);
+                    <li>
+                        <div class="finding-main">
+                            <span class="finding-cat">@f.Category</span>
+                            <span class="finding-msg">@f.Message</span>
+                            <span class="muted small mono">@f.Scope</span>
+                        </div>
+                        <button class="link small" @onclick="() => ToggleFix(key)">@(openFix ? "Hide fix" : "How to fix")</button>
+                        @if (openFix)
+                        {
+                            <div class="fix"><Icon Name="bolt" Size="14" /> @f.Fix</div>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    }
+</section>
+
+<div class="actions end">
+    <a class="btn btn-primary" href="/organizations/repositories"><Icon Name="repo" Size="16" /> See every repository <Icon Name="arrow" Size="16" /></a>
+</div>
+
+<ReportModal @ref="_report" />
+
+@code {
+    private ReportModal _report = default!;
+    private bool _showLegend;
+    private readonly HashSet<string> _expanded = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _openFixes = new(StringComparer.OrdinalIgnoreCase);
+
+    private GheScanResult? Scan => Flows.State.Scan;
+
+    private int Unprotected => Scan?.Orgs.Sum(o => o.ActiveRepos.Count(r => r.DefaultBranchProtected == false)) ?? 0;
+    private int HighFindings => Scan?.Findings.Count(f => f.Severity == "High") ?? 0;
+
+    protected override void OnInitialized()
+    {
+        // Open the weakest organization by default so the first thing on screen is what to fix.
+        if (Scan is { Ratings.Count: > 0 } && _expanded.Count == 0)
+            _expanded.Add(GheRatingService.Worst(Scan.Ratings)!.Login);
+    }
+
+    private void Toggle(string login) { if (!_expanded.Remove(login)) _expanded.Add(login); }
+    private void ToggleFix(string key) { if (!_openFixes.Remove(key)) _openFixes.Add(key); }
+
+    private OrgInfo? Org(string login) => Scan?.Orgs.FirstOrDefault(o => o.Login.Equals(login, StringComparison.OrdinalIgnoreCase));
+
+    private static bool? ActionsOk(OrgInfo o)
+    {
+        if (string.Equals(o.ActionsEnabledRepositories, "none", StringComparison.OrdinalIgnoreCase)) return true;
+        if (o.AllowedActions is null || o.DefaultWorkflowPermissions is null) return null;
+        return o.AllowedActions != "all" && o.DefaultWorkflowPermissions == "read";
+    }
+
+    private static string SeverityHeading(string severity) => severity switch
+    {
+        "High" => "Fix first", "Medium" => "Fix soon", _ => "Worth reviewing"
+    };
+
+    private static RenderFragment Badge(string text, string cls) => __builder =>
+    {
+        <span class="badge @cls">@text</span>
+    };
+
+    /// <summary>One organization setting: tick, cross or (when the token could not read it) a neutral dash.</summary>
+    private static RenderFragment Setting(bool? ok, string label, string value) => __builder =>
+    {
+        <li class="@(ok switch { true => "ok", false => "bad", null => "" })">
+            <Icon Name="@(ok switch { true => "check", false => "x", null => "minus" })" Size="14" />
+            <span>@label</span>
+            <span class="muted small">@value</span>
+        </li>
+    };
+
+    private static RenderFragment Coverage(OrgInfo org, string label, Func<RepoInfo, bool?> check) => __builder =>
+    {
+        var active = org.ActiveRepos.ToList();
+        var known = active.Count(r => check(r) is not null);
+        var have = active.Count(r => check(r) == true);
+        bool? ok = known == 0 ? null : have == known;
+        <li class="@(ok switch { true => "ok", false => "bad", null => "" })">
+            <Icon Name="@(ok switch { true => "check", false => "x", null => "minus" })" Size="14" />
+            <span>@label</span>
+            <span class="muted small">@(known == 0 ? "unknown" : $"{have} of {known}")</span>
+        </li>
+    };
+}

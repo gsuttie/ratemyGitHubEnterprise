@@ -1,0 +1,169 @@
+@inject GheFlowService Flows
+
+@if (Scan is null)
+{
+    <div class="card empty"><p>No scan yet. <a href="/organizations">Choose a scope</a> first.</p></div>
+    return;
+}
+
+@{
+    var all = Rows().ToList();
+    var active = all.Where(x => !x.Repo.IsArchived).Select(x => x.Repo).ToList();
+    var shown = Filtered(all).ToList();
+}
+
+<div class="results-bar">
+    <span class="muted small">
+        @all.Count repositor@(all.Count == 1 ? "y" : "ies") in @Scan.Orgs.Count organization@(Scan.Orgs.Count == 1 ? "" : "s") · @active.Count active
+        @if (Flows.State.DemoMode) { <span class="pill pill-demo sm">sample</span> }
+    </span>
+    <span class="results-actions">
+        <a class="btn btn-ghost btn-sm" href="/organizations/grades"><Icon Name="back" Size="14" /> Back to grades</a>
+    </span>
+</div>
+
+<div class="stat-tiles six">
+    @Tile("Branch protected", active, r => r.DefaultBranchProtected)
+    @Tile("Review required", active, r => r.RequiresReview)
+    @Tile("Secret scanning", active, r => r.SecretScanning)
+    @Tile("Push protection", active, r => r.PushProtection)
+    @Tile("Dependabot alerts", active, r => r.DependabotAlerts)
+    @Tile("Code scanning", active, r => r.CodeScanning)
+</div>
+
+<section class="card">
+    <div class="picker">
+        @if (Scan.Orgs.Count > 1)
+        {
+            <label class="field">
+                <span class="field-label">Organization</span>
+                <select class="select" value="@_org" @onchange="e => { _org = e.Value?.ToString() ?? string.Empty; _limit = PageSize; }">
+                    <option value="">All organizations</option>
+                    @foreach (var o in Scan.Orgs.OrderBy(o => o.Login, StringComparer.OrdinalIgnoreCase))
+                    {
+                        <option value="@o.Login">@o.Login</option>
+                    }
+                </select>
+            </label>
+        }
+        <label class="field grow">
+            <span class="field-label">Repository name</span>
+            <input class="input" type="search" placeholder="Filter by name" value="@_search" @oninput="e => { _search = e.Value?.ToString() ?? string.Empty; _limit = PageSize; }" />
+        </label>
+        <label class="check"><input type="checkbox" checked="@_gapsOnly" @onchange="e => { _gapsOnly = e.Value is true; _limit = PageSize; }" /> Only repositories with gaps</label>
+        <label class="check"><input type="checkbox" checked="@_showArchived" @onchange="e => { _showArchived = e.Value is true; _limit = PageSize; }" /> Include archived</label>
+    </div>
+
+    @if (shown.Count == 0)
+    {
+        <p class="@(_gapsOnly && all.Count > 0 ? "ok" : "muted")">
+            @if (_gapsOnly && string.IsNullOrEmpty(_search) && all.Count > 0) { <Icon Name="check" Size="16" /> <span>Every repository in view passes every check.</span> }
+            else { <span>No repositories match.</span> }
+        </p>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table class="table repos">
+                <thead>
+                    <tr>
+                        <th>Repository</th>
+                        <th>Visibility</th>
+                        <th class="c" title="Force-pushes and deletion are blocked on the default branch">Branch protected</th>
+                        <th class="c" title="A pull request with at least one approval is required">Review</th>
+                        <th class="c" title="Status checks must pass before merging">Checks</th>
+                        <th class="c">Secret scanning</th>
+                        <th class="c">Push protection</th>
+                        <th class="c">Dependabot alerts</th>
+                        <th class="c" title="Dependabot security updates">Updates</th>
+                        <th class="c" title="At least one code scanning analysis has been uploaded">Code scanning</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var (org, r) in shown.Take(_limit))
+                    {
+                        <tr class="repo-row @(r.IsArchived ? "archived" : "")">
+                            <td>
+                                <span class="repo-name">@r.Name</span>
+                                @if (r.IsArchived) { <span class="chip">archived</span> }
+                                @if (r.IsFork) { <span class="chip">fork</span> }
+                                <div class="muted small mono">@org · @r.DefaultBranch</div>
+                            </td>
+                            <td><span class="badge @(r.Visibility == "public" ? "info" : "")">@r.Visibility</span></td>
+                            @Cell(r.DefaultBranchProtected, r.ProtectionSource)
+                            @Cell(r.RequiresReview, r.RequiredApprovals is { } n ? $"{n} approval{(n == 1 ? "" : "s")}" : "")
+                            @Cell(r.RequiresStatusChecks)
+                            @Cell(r.SecretScanning)
+                            @Cell(r.PushProtection)
+                            @Cell(r.DependabotAlerts)
+                            @Cell(r.DependabotUpdates)
+                            @Cell(r.CodeScanning)
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @if (shown.Count > _limit)
+        {
+            <div class="actions">
+                <button class="btn btn-ghost btn-sm" @onclick="() => _limit += PageSize">Show @Math.Min(PageSize, shown.Count - _limit) more</button>
+                <span class="muted small">Showing @_limit of @shown.Count</span>
+            </div>
+        }
+        <p class="small muted mt">
+            <Icon Name="check" Size="12" Class="ok" /> on · <Icon Name="x" Size="12" Class="bad" /> off · <Icon Name="minus" Size="12" /> not readable with this token, or archived.
+            Repositories with the most gaps are listed first.
+        </p>
+    }
+</section>
+
+@code {
+    private const int PageSize = 100;
+
+    [SupplyParameterFromQuery(Name = "org")] public string? OrgQuery { get; set; }
+
+    private string _org = "";
+    private string _search = "";
+    private bool _gapsOnly = true;
+    private bool _showArchived;
+    private int _limit = PageSize;
+
+    private GheScanResult? Scan => Flows.State.Scan;
+
+    protected override void OnInitialized()
+    {
+        if (!string.IsNullOrEmpty(OrgQuery) && Scan is { } s && s.Orgs.Any(o => o.Login.Equals(OrgQuery, StringComparison.OrdinalIgnoreCase)))
+            _org = OrgQuery;
+    }
+
+    private IEnumerable<(string Org, RepoInfo Repo)> Rows() =>
+        (Scan?.Orgs ?? []).SelectMany(o => o.Repos.Select(r => (o.Login, r)));
+
+    private IEnumerable<(string Org, RepoInfo Repo)> Filtered(IEnumerable<(string Org, RepoInfo Repo)> rows) => rows
+        .Where(x => string.IsNullOrEmpty(_org) || x.Org.Equals(_org, StringComparison.OrdinalIgnoreCase))
+        .Where(x => _showArchived || !x.Repo.IsArchived)
+        .Where(x => !_gapsOnly || x.Repo.GapCount > 0)
+        .Where(x => string.IsNullOrWhiteSpace(_search) || x.Repo.Name.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase))
+        .OrderByDescending(x => x.Repo.GapCount)
+        .ThenBy(x => x.Org, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(x => x.Repo.Name, StringComparer.OrdinalIgnoreCase);
+
+    private static RenderFragment Tile(string label, List<RepoInfo> active, Func<RepoInfo, bool?> check) => __builder =>
+    {
+        var known = active.Count(r => check(r) is not null);
+        var have = active.Count(r => check(r) == true);
+        var cls = known == 0 ? "" : have == known ? "ok" : have * 2 < known ? "bad" : "warn";
+        <div class="stat">
+            <span class="stat-num @cls">@(known == 0 ? "–" : $"{have}/{known}")</span>
+            <span class="stat-lbl">@label</span>
+        </div>
+    };
+
+    private static RenderFragment Cell(bool? value, string detail = "") => __builder =>
+    {
+        <td class="c" title="@detail">
+            <Icon Name="@(value switch { true => "check", false => "x", null => "minus" })" Size="16" Class="@(value switch { true => "ok", false => "bad", null => "muted" })" />
+            @if (value == true && !string.IsNullOrEmpty(detail)) { <div class="muted small">@detail</div> }
+        </td>
+    };
+}

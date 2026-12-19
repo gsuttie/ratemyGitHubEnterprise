@@ -1,0 +1,75 @@
+@inherits LayoutComponentBase
+@inject NavigationManager Nav
+@inject GheFlowService Flows
+@inject IJSRuntime JS
+@implements IDisposable
+
+<header class="topbar">
+    <div class="topbar-inner">
+        <a class="brand" href="/">
+            <Icon Name="shield" Size="26" />
+            <span>Rate<b>My</b>GitHubEnterprise</span>
+        </a>
+        <nav class="flow-tabs">
+            <a class="flow-tab @(IsActive("organizations") ? "active" : "")" href="/organizations">
+                <Icon Name="org" Size="16" /> Organizations
+            </a>
+            <a class="flow-tab @(IsActive("scoring") ? "active" : "")" href="/scoring">
+                <Icon Name="scale" Size="16" /> Scoring model
+            </a>
+        </nav>
+        <div class="topbar-right">
+            @if (Flows.State.DemoMode)
+            {
+                <button class="pill pill-demo" title="Sample data is shown. Click to switch back to GitHub." @onclick="LeaveDemo">Sample data</button>
+            }
+            <button class="icon-btn" title="Toggle light / dark" onclick="rmg.toggleTheme()">
+                <Icon Name="theme" Size="18" />
+            </button>
+        </div>
+    </div>
+</header>
+
+<main class="page">
+    @Body
+</main>
+
+<footer class="footer">
+    Read-only assessment: RateMyGitHubEnterprise never changes a GitHub setting. Grades follow a 100-point model with seven weighted categories and hard caps.
+    Not affiliated with or endorsed by GitHub.
+</footer>
+
+<div id="blazor-error-ui" class="blazor-error">
+    Something went wrong on the server. <a href="" class="reload">Reload</a>
+    <a class="dismiss">✕</a>
+</div>
+
+@code {
+    protected override void OnInitialized()
+    {
+        Nav.LocationChanged += OnLocationChanged;
+        Flows.State.ModeChanged += OnModeChanged;
+    }
+
+    // Sample mode can be restored by the Scope step after a page reload, below this layout.
+    private void OnModeChanged() => InvokeAsync(StateHasChanged);
+
+    // The layout owns the tabs and the sample-data pill, which both depend on where the user is.
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => InvokeAsync(StateHasChanged);
+
+    private bool IsActive(string route) =>
+        Nav.ToBaseRelativePath(Nav.Uri).StartsWith(route, StringComparison.OrdinalIgnoreCase);
+
+    private async Task LeaveDemo()
+    {
+        Flows.ExitDemoMode();
+        try { await JS.InvokeVoidAsync("rmg.setItem", "rmg.demo", null); } catch { }
+        Nav.NavigateTo("/", forceLoad: false);
+    }
+
+    public void Dispose()
+    {
+        Nav.LocationChanged -= OnLocationChanged;
+        Flows.State.ModeChanged -= OnModeChanged;
+    }
+}

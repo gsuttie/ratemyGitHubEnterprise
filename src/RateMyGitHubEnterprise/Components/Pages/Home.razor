@@ -1,0 +1,68 @@
+@page "/"
+@inject GheFlowService Flows
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<PageTitle>RateMyGitHubEnterprise</PageTitle>
+
+<section class="hero">
+    <h1>How good is your GitHub Enterprise setup?</h1>
+    <p class="lead">
+        RateMyGitHubEnterprise reads the organizations in your enterprise, grades each one from
+        <b>A</b> to <b>F</b> on a 100-point model built around what an attacker reaches first, and tells you
+        exactly which change lifts the grade. Read-only, three steps.
+    </p>
+</section>
+
+<section class="flow-cards">
+    <a class="flow-card" href="/organizations">
+        <div class="flow-card-icon"><Icon Name="org" Size="30" /></div>
+        <h2>Rate my organizations</h2>
+        <p>Sign-in policy, branch protection, secret and code scanning, Dependabot, the Actions policy, member privileges and the open alert backlog, for every organization you pick.</p>
+        <span class="btn btn-primary">Rate organizations <Icon Name="arrow" Size="16" /></span>
+    </a>
+    <a class="flow-card" href="/scoring">
+        <div class="flow-card-icon"><Icon Name="scale" Size="30" /></div>
+        <h2>See how the score works</h2>
+        <p>Every point, every cap and the reasoning behind the weights, so a grade can be explained to the people who have to act on it.</p>
+        <span class="btn btn-primary">Scoring model <Icon Name="arrow" Size="16" /></span>
+    </a>
+</section>
+
+<section class="card">
+    <h2 class="card-title">How the grade is built</h2>
+    <p class="muted">100 points across seven categories, mapped to a letter. Hard caps stop a good score hiding a critical gap.</p>
+    <div class="weights">
+        @foreach (var (pts, name, summary) in GheRatingService.Weights)
+        {
+            <div class="weight"><span class="weight-pts">@pts</span><span class="weight-name">@name</span><span class="weight-desc">@summary</span></div>
+        }
+    </div>
+    <div class="legend-grid">
+        @foreach (var (g, label, desc) in GheRatingService.Legend)
+        {
+            <div class="legend-row" style="background:@(GheRatingService.ColorForGrade(g))1A;">
+                <GradeBadge Grade="@g" Small="true" />
+                <div><b style="color:@GheRatingService.ColorForGrade(g);">@label</b> <span class="muted">· @GheRatingService.BandForGrade(g)</span><div class="small">@desc</div></div>
+            </div>
+        }
+    </div>
+    <p class="small muted caps"><b>Caps:</b> @GheRatingService.CapsSummary</p>
+</section>
+
+<section class="card demo-strip">
+    <div>
+        <h2 class="card-title">No GitHub access right now?</h2>
+        <p class="muted">Explore the whole flow with a realistic sample enterprise. Nothing is sent to GitHub.</p>
+    </div>
+    <button class="btn btn-ghost" @onclick="TryDemo"><Icon Name="spark" Size="16" /> Try with sample data</button>
+</section>
+
+@code {
+    private async Task TryDemo()
+    {
+        Flows.EnterDemoMode();
+        try { await JS.InvokeVoidAsync("rmg.setItem", "rmg.demo", "1"); } catch { }
+        Nav.NavigateTo("/organizations");
+    }
+}

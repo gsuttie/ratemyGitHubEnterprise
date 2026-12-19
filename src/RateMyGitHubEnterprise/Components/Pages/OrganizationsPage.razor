@@ -1,0 +1,42 @@
+@page "/organizations"
+@page "/organizations/{Step}"
+@inject GheFlowService Flows
+
+<PageTitle>Organizations · RateMyGitHubEnterprise</PageTitle>
+
+<div class="flow-header">
+    <div>
+        <h1><Icon Name="org" Size="26" /> Organizations</h1>
+        <p class="muted">Each organization is rated on its own; the weakest one sets the grade for the enterprise.</p>
+    </div>
+</div>
+
+<StepBar Current="@CurrentStep" HasScan="@Flows.State.HasScan" />
+
+@switch (CurrentStep)
+{
+    case "grades":
+        <GradesStep />
+        break;
+    case "repositories":
+        <ReposStep />
+        break;
+    default:
+        <ScopeStep OnScanCompleted="StateHasChanged" />
+        break;
+}
+
+@code {
+    [Parameter] public string? Step { get; set; }
+
+    private string CurrentStep
+    {
+        get
+        {
+            var requested = (Step ?? "scope").ToLowerInvariant();
+            // Steps that need a scan fall back to scope when there is none (e.g. after a refresh).
+            if (requested is "grades" or "repositories" && !Flows.State.HasScan) return "scope";
+            return requested is "grades" or "repositories" ? requested : "scope";
+        }
+    }
+}

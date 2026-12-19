@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/RateMyGitHubEnterprise/RateMyGitHubEnterprise.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/RateMyGitHubEnterprise.Tests/RateMyGitHubEnterprise.Tests.csproj" />
+  </Folder>
+</Solution>
