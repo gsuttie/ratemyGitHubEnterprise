@@ -136,4 +136,14 @@ src/RateMyGitHubEnterprise/
 tests/RateMyGitHubEnterprise.Tests   xUnit + bUnit
 ```
 
+## 🎥 Watch on YouTube
+
+These related GitHub security videos cover push protection, dependency review and leftover secret alerts, which are among the controls RateMyGitHubEnterprise scores.
+
+[![GitHub Push Protection: Control Secret Bypasses](https://img.youtube.com/vi/LRVsiSjFjOE/hqdefault.jpg)](https://www.youtube.com/watch?v=LRVsiSjFjOE)
+[![GitHub Dependency Review: Block Vulnerable Packages](https://img.youtube.com/vi/i6XxZ1F7Uk0/hqdefault.jpg)](https://www.youtube.com/watch?v=i6XxZ1F7Uk0)
+[![Deleted a leaked token? Why GitHub's alert stays open | Azure Greg #Shorts](https://img.youtube.com/vi/yJo3NAaxOl8/hqdefault.jpg)](https://www.youtube.com/shorts/yJo3NAaxOl8)
+
+[![Subscribe on YouTube](https://img.shields.io/badge/YouTube-Subscribe-red?logo=youtube)](https://www.youtube.com/@GregorSuttie?sub_confirmation=1) New Azure and GitHub videos every week.
+
 Not affiliated with or endorsed by GitHub.
